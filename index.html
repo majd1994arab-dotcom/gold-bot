@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>بوت الذهب - تأمين مصحح</title>
+<style>
+body{font-family:system-ui;background:#0f1115;color:#fff;margin:0;padding:16px}
+.card{background:#1a1d24;border-radius:16px;padding:16px;margin-bottom:12px}
+.price{font-size:42px;font-weight:900;text-align:center;color:#ffd700}
+.small{color:#aaa;font-size:13px;text-align:center}
+button{border:0;padding:14px;border-radius:12px;font-weight:800;font-size:17px;width:100%;cursor:pointer}
+.start{background:#22c55e;color:#000}
+.stop{background:#ef4444;color:#fff}
+input{width:100%;padding:10px;border-radius:10px;border:1px solid #333;background:#111;color:#fff;margin:6px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:#22262f;padding:12px;border-radius:12px;text-align:center}
+.stat b{font-size:22px;display:block}
+.order{padding:8px 10px;border-radius:10px;background:#22262f;margin:5px 0;display:flex;justify-content:space-between}
+.log{font-size:13px;background:#111;padding:10px;border-radius:12px;max-height:300px;overflow:auto}
+canvas{width:100%;height:300px;background:#0f1115;border-radius:12px;display:block}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:#aaa;justify-content:center;margin-top:8px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+</style>
+</head>
+<body>
+<h2 style="text-align:center">🥇 بوت الذهب - أمر فوق + أمر تحت</h2>
+<div class="card">
+<div class="price" id="price">--</div>
+<div class="small" id="priceTime">جاري جلب سعر السبوت...</div>
+<div class="small" id="priceSource" style="color:#ffd700"></div>
+</div>
+
+<div class="card">
+<div class="grid">
+<div>💰 الرصيد التجريبي $<input id="balanceInput" type="number" value="1000" onchange="setBalance()"></div>
+<div>اللوت <input id="lot" type="number" step="0.01" value="0.01"></div>
+<div>السبريد لكل صفقة $<input id="spread" type="number" step="0.01" value="0.30"></div>
+<div>الستوب قبل التأمين $<input id="sl" type="number" step="0.1" value="0.50"></div>
+<div>بداية التأمين $ <input id="trailStart" type="number" step="0.1" value="0.60"></div>
+<div>التأمين الأول $ <input id="trailLock" type="number" step="0.1" value="0.20"></div>
+</div>
+<button id="toggle" class="start" onclick="toggleBot()">▶ تشغيل البوت</button>
+</div>
+
+<div class="card grid">
+<div class="stat">الرصيد الحالي $<b id="balance" style="color:#ffd700">1000.00</b></div>
+<div class="stat">الربح الكلي $<b id="pnl">0.00</b></div>
+<div class="stat">إجمالي المنتهية<b id="total">0</b></div>
+<div class="stat">الرابحة<b id="wins" style="color:#22c55e">0</b></div>
+<div class="stat">الخاسرة<b id="losses" style="color:#ef4444">0</b></div>
+<div class="stat">إجمالي السبريد المدفوع $<b id="totalSpread" style="color:#ff9800">0.00</b></div>
+</div>
+
+<div class="card" style="text-align:center">
+<div style="color:#aaa">نسبة النجاح من الصفقات المنتهية</div>
+<div id="winRate" style="font-size:36px;font-weight:900;color:#22c55e">0%</div>
+<div class="small" id="winRateText">بانتظار أول صفقة منتهية</div>
+<div class="small" id="spreadInfo" style="color:#ff9800;margin-top:6px"></div>
+</div>
+
+<div class="card">
+<h3>📈 رسم الذهب - الصفقات والأوامر عليه</h3>
+<canvas id="chart" width="800" height="300"></canvas>
+<div class="legend">
+<span><span class="dot" style="background:#ffd700"></span> سعر الذهب</span>
+<span><span class="dot" style="background:#22c55e"></span> شراء مفتوح</span>
+<span><span class="dot" style="background:#ef4444"></span> بيع مفتوح</span>
+<span><span class="dot" style="background:#888"></span> أمر معلق</span>
+</div>
+</div>
+
+<div class="card"><h3>سجل الصفقات المنتهية فقط</h3><div class="log" id="log">لا صفقات منتهية بعد...</div></div>
+
+<script>
+let price = 3784, running=false, orders=[], openTrade=null, closedTrades=[], total=0,wins=0,losses=0,pnl=0, balance=1000, totalSpreadPaid=0;
+let priceHistory=[];
+let startBalance=1000;
+
+function setBalance(){
+  let v = parseFloat(document.getElementById('balanceInput').value);
+  if(!isNaN(v)){ balance = v; startBalance=v; pnl=0; total=0; wins=0; losses=0; totalSpreadPaid=0; closedTrades=[]; document.getElementById('log').innerHTML='لا صفقات منتهية بعد...'; render(); }
+}
+
+async function fetchGold(){
+  let ok=false;
+  try{
+    const r = await fetch('https://api.gold-api.com/price/XAU');
+    const j = await r.json();
+    if(j.price){ price = j.price; ok=true; document.getElementById('priceSource').innerText='المصدر: Gold-API Spot XAU/USD'; }
+  }catch(e){}
+  if(!ok){
+    try{
+      const url = encodeURIComponent('https://data-asg.goldprice.org/dbXRates/USD');
+      const r = await fetch('https://api.allorigins.win/get?url='+url);
+      const j = await r.json();
+      const data = JSON.parse(j.contents);
+      if(data.items && data.items[0] && data.items[0].curr){ price = data.items[0].curr; ok=true; document.getElementById('priceSource').innerText='المصدر: GoldPrice.org Spot'; }
+    }catch(e){}
+  }
+  if(!ok){
+    price += (Math.random()-0.48)*0.8;
+    document.getElementById('priceSource').innerText='⚠️ السعر المباشر محظور - شغال محاكاة مؤقتاً';
+  }
+  document.getElementById('price').innerText = price.toFixed(2);
+  document.getElementById('priceTime').innerText='تحديث: '+new Date().toLocaleTimeString('ar-LB');
+  priceHistory.push(price);
+  if(priceHistory.length>120) priceHistory.shift();
+  checkBot();
+  drawChart();
+}
+setInterval(fetchGold, 1000); fetchGold();
+
+function logClosed(t){
+  const el = document.getElementById('log');
+  const row = `<div class="order"><span>${t.type} | دخول ${t.entry.toFixed(2)} → خروج ${t.exit.toFixed(2)} | سبريد ${t.spread.toFixed(2)}$</span><b style="color:${t.net>0?'#22c55e':'#ef4444'}">${t.net>0?'+':''}${t.net.toFixed(2)}$ | ${t.reason}</b></div>`;
+  if(closedTrades.length===1) el.innerHTML='';
+  el.innerHTML = row + el.innerHTML;
+}
+
+function placeTwoOrders(){
+  if(openTrade) return;
+  orders=[];
+  orders.push({type:'BUY', price: price+1});
+  orders.push({type:'SELL', price: price-1});
+  render();
+}
+function toggleBot(){
+  running=!running;
+  const b=document.getElementById('toggle');
+  if(running){ b.innerText='⏸ إيقاف البوت'; b.className='stop'; placeTwoOrders(); }
+  else{ b.innerText='▶ تشغيل البوت'; b.className='start'; }
+}
+
+function checkBot(){
+  if(!running) return;
+  if(!openTrade){
+    for(let o of [...orders]){
+      let hit = (o.type==='BUY' && price>=o.price) || (o.type==='SELL' && price<=o.price);
+      if(hit){
+        let lot=parseFloat(document.getElementById('lot').value)||0.01;
+        let sl=parseFloat(document.getElementById('sl').value)||0.5;
+        let spreadVal=parseFloat(document.getElementById('spread').value)||0.30;
+        openTrade={type:o.type, entry:o.price, lot, sl, spread:spreadVal, secured:false, lock:0, maxProfit:0};
+        orders=[];
+        break;
+      }
+    }
+  }
+  if(openTrade){
+    let t=openTrade;
+    let profitPerOz = t.type==='BUY' ? (price - t.entry) : (t.entry - price);
+    let profitDollar = profitPerOz * t.lot * 100;
+    let profitNet = profitDollar - t.spread;
+    let trailStart = parseFloat(document.getElementById('trailStart').value)||0.6;
+    let trailLock = parseFloat(document.getElementById('trailLock').value)||0.2;
+
+    // === التأمين المتدرج - القفل بيطلع بس، ما بينزل أبداً ===
+    if(profitNet >= trailStart){
+      if(!t.secured){ t.secured=true; t.lock=trailLock; }
+      // درجات التأمين: كل ما الربح يزيد 0.40، القفل بيزيد 0.40
+      // 0.60 -> 0.20 | 1.00 -> 0.60 | 1.40 -> 1.00 | 1.80 -> 1.40
+      let steps = Math.floor((profitNet - trailStart) / 0.40);
+      let newLock = trailLock + steps * 0.40;
+      if(newLock > t.lock) t.lock = newLock;
+      t.maxProfit = Math.max(t.maxProfit, profitNet);
+    }
+
+    let close=false, result=0, reason='';
+    // === تصحيح الخطأ: إذا مؤمنة، الستوب ملغي، فقط التأمين بيسكرها ===
+    if(t.secured){
+      if(profitNet <= t.lock){
+        close=true; result=t.lock; reason='تأمين @ '+t.lock.toFixed(2)+'$ - محمي من الخسارة';
+      }
+    } else {
+      // لسه مش مؤمنة، الستوب شغال
+      if(profitNet <= -t.sl){
+        close=true; result=-t.sl; reason='ستوب 0.50$ قبل التأمين';
+      }
+    }
+
+    if(close){
+      totalSpreadPaid += t.spread;
+      pnl += result; balance += result; total++;
+      if(result>0) wins++; else losses++;
+      let closed={type:t.type, entry:t.entry, exit:price, result, net:result, spread:t.spread, reason};
+      closedTrades.push(closed);
+      logClosed(closed);
+      openTrade=null;
+      placeTwoOrders();
+    }
+  }
+  render();
+}
+
+function render(){
+  document.getElementById('balance').innerText=balance.toFixed(2);
+  document.getElementById('total').innerText=total;
+  document.getElementById('wins').innerText=wins;
+  document.getElementById('losses').innerText=losses;
+  document.getElementById('pnl').innerText=pnl.toFixed(2);
+  document.getElementById('totalSpread').innerText=totalSpreadPaid.toFixed(2);
+  let closed = wins + losses;
+  let winRate = closed > 0 ? (wins / closed * 100).toFixed(1) : 0;
+  document.getElementById('winRate').innerText = winRate + '%';
+  document.getElementById('winRate').style.color = winRate >= 50 ? '#22c55e' : '#ef4444';
+  document.getElementById('winRateText').innerText = closed>0 ? `من أصل ${closed} صفقة منتهية` : 'بانتظار أول صفقة منتهية';
+  document.getElementById('spreadInfo').innerText = closed>0 ? `دفعت سبريد ${totalSpreadPaid.toFixed(2)}$ على ${closed} صفقة | الربح بدون سبريد كان ${(pnl+totalSpreadPaid).toFixed(2)}$` : '';
+}
+
+function drawChart(){
+  const c = document.getElementById('chart');
+  const ctx = c.getContext('2d');
+  const W=c.width, H=c.height;
+  ctx.clearRect(0,0,W,H);
+  if(priceHistory.length<2) return;
+  let allPrices=[...priceHistory];
+  if(openTrade) allPrices.push(openTrade.entry);
+  orders.forEach(o=>allPrices.push(o.price));
+  let min = Math.min(...allPrices);
+  let max = Math.max(...allPrices);
+  if(max-min<2){ max+=1; min-=1; }
+  const y = p => H - 20 - ((p-min)/(max-min))*(H-40);
+  const x = i => (i/(119))*W;
+  ctx.strokeStyle='#222'; ctx.lineWidth=1;
+  for(let i=0;i<4;i++){ ctx.beginPath(); ctx.moveTo(0, H/4*i); ctx.lineTo(W, H/4*i); ctx.stroke(); }
+  ctx.setLineDash([6,6]);
+  for(let o of orders){
+    ctx.strokeStyle = o.type==='BUY' ? '#22c55e55' : '#ef444455';
+    ctx.beginPath(); ctx.moveTo(0, y(o.price)); ctx.lineTo(W, y(o.price)); ctx.stroke();
+    ctx.fillStyle='#aaa'; ctx.font='11px system-ui'; ctx.fillText(o.type+' '+o.price.toFixed(1), 6, y(o.price)-4);
+  }
+  ctx.setLineDash([]);
+  if(openTrade){
+    let t=openTrade;
+    ctx.strokeStyle = t.type==='BUY' ? '#22c55e' : '#ef4444';
+    ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(0, y(t.entry)); ctx.lineTo(W, y(t.entry)); ctx.stroke();
+    ctx.fillStyle = t.type==='BUY' ? '#22c55e' : '#ef4444';
+    ctx.font='bold 12px system-ui';
+    let pNet = (t.type==='BUY' ? (price-t.entry) : (t.entry-price))*t.lot*100 - t.spread;
+    ctx.fillText(`${t.type} @ ${t.entry.toFixed(2)} | ${pNet.toFixed(2)}$ ${t.secured?'🔒 قفل '+t.lock.toFixed(2)+'$':''}`, W-280, y(t.entry)-6);
+    // خط التأمين
+    if(t.secured){
+      let lockPrice = t.type==='BUY' ? t.entry + (t.lock + t.spread)/(t.lot*100) : t.entry - (t.lock + t.spread)/(t.lot*100);
+      ctx.strokeStyle='#ffd700'; ctx.setLineDash([4,4]);
+      ctx.beginPath(); ctx.moveTo(0, y(lockPrice)); ctx.lineTo(W, y(lockPrice)); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle='#ffd700'; ctx.fillText('تأمين '+t.lock.toFixed(2)+'$', 6, y(lockPrice)-4);
+    }
+  }
+  ctx.strokeStyle='#ffd700'; ctx.lineWidth=2.5; ctx.beginPath();
+  priceHistory.forEach((p,i)=>{
+    let px = x(120-priceHistory.length+i);
+    let py = y(p);
+    if(i===0) ctx.moveTo(px,py); else ctx.lineTo(px,py);
+  });
+  ctx.stroke();
+  let lastY = y(price);
+  ctx.fillStyle='#ffd700'; ctx.beginPath(); ctx.arc(W-6, lastY, 6, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.font='bold 12px system-ui'; ctx.fillText(price.toFixed(2), W-70, lastY-10);
+  ctx.fillStyle='#888'; ctx.font='11px system-ui';
+  ctx.fillText(max.toFixed(1), 6, 14);
+  ctx.fillText(min.toFixed(1), 6, H-6);
+}
+</script>
+</body>
+</html>
