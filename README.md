@@ -1,0 +1,2 @@
+# gold-bot
+gold-bot
