@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>بوت الذهب - سيرفر</title>
+<style>body{font-family:system-ui;background:#0f1115;color:#fff;margin:0;padding:16px}.card{background:#1a1d24;border-radius:16px;padding:16px;margin-bottom:12px}.price{font-size:42px;font-weight:900;text-align:center;color:#ffd700}.small{color:#aaa;font-size:13px;text-align:center}button{border:0;padding:14px;border-radius:12px;font-weight:800;font-size:17px;width:100%;cursor:pointer}.start{background:#22c55e;color:#000}.stop{background:#ef4444;color:#fff}input,select{width:100%;padding:10px;border-radius:10px;border:1px solid #333;background:#111;color:#fff;margin:6px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.stat{background:#22262f;padding:12px;border-radius:12px;text-align:center}.stat b{font-size:22px;display:block}.order{padding:8px 10px;border-radius:10px;background:#22262f;margin:5px 0;display:flex;justify-content:space-between}.log{font-size:13px;background:#111;padding:10px;border-radius:12px;max-height:300px;overflow:auto}canvas{width:100%;height:300px;background:#0f1115;border-radius:12px;display:block}</style>
+</head><body>
+<h2 style="text-align:center">🥇 بوت الذهب - شغال على السيرفر 24/24</h2>
+<div class="card"><div class="price" id="price">--</div><div class="small" id="priceTime">بوت السيرفر شغال حتى وتلفونك مسكر</div><div class="small" id="srvStatus" style="color:#22c55e">● متصل بالسيرفر</div><div class="small" id="sourceShow" style="color:#ffd700"></div></div>
+<div class="card">مصدر السعر <select id="source" onchange="saveSource()"><option value="auto">تلقائي - وسيط 4 مصادر ✅</option><option value="gold-api">Gold-API فقط</option><option value="goldprice">GoldPrice.org</option><option value="yahoo">Yahoo Finance</option><option value="metals">Metals.live</option></select><div class="small">اختار تلقائي حتى السعر ما يجمد</div></div>
+<div class="card"><div class="grid">
+<div>💰 الرصيد $<input id="balanceInput" type="number" value="1000"></div>
+<div>اللوت <input id="lot" type="number" step="0.01" value="0.01"></div>
+<div>السبريد $<input id="spread" type="number" step="0.01" value="0.30"></div>
+<div>الستوب $<input id="sl" type="number" step="0.1" value="0.50"></div>
+<div>بداية التأمين $ <input id="trailStart" type="number" step="0.1" value="0.60"></div>
+<div>التأمين الأول $ <input id="trailLock" type="number" step="0.1" value="0.20"></div>
+</div>
+<button onclick="saveSettings()" style="background:#ffd700;color:#000;margin-bottom:8px">💾 حفظ الإعدادات بالسيرفر</button>
+<button id="toggle" class="start" onclick="toggleBot()">▶ تشغيل البوت</button></div>
+<div class="card grid">
+<div class="stat">الرصيد $<b id="balance" style="color:#ffd700">1000.00</b></div>
+<div class="stat">الربح $<b id="pnl">0.00</b></div>
+<div class="stat">إجمالي<b id="total">0</b></div>
+<div class="stat">الرابحة<b id="wins" style="color:#22c55e">0</b></div>
+<div class="stat">الخاسرة<b id="losses" style="color:#ef4444">0</b></div>
+<div class="stat">سبريد مدفوع $<b id="totalSpread" style="color:#ff9800">0.00</b></div>
+</div>
+<div class="card" style="text-align:center"><div style="color:#aaa">نسبة النجاح</div><div id="winRate" style="font-size:36px;font-weight:900;color:#22c55e">0%</div><div class="small" id="winRateText">بانتظار أول صفقة</div><div class="small" id="openInfo" style="color:#ffd700;margin-top:8px"></div></div>
+<div class="card"><h3>📈 رسم الذهب</h3><canvas id="chart" width="800" height="300"></canvas></div>
+<div class="card"><h3>سجل الصفقات</h3><div class="log" id="log">لا صفقات بعد...</div></div>
+<script>
+let running=false;
+async function saveSource(){let s=document.getElementById('source').value; await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:s})});}
+async function saveSettings(){
+  let body={lot:parseFloat(document.getElementById('lot').value),spread:parseFloat(document.getElementById('spread').value),sl:parseFloat(document.getElementById('sl').value),trailStart:parseFloat(document.getElementById('trailStart').value),trailLock:parseFloat(document.getElementById('trailLock').value),balance:parseFloat(document.getElementById('balanceInput').value)};
+  await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  alert('تم حفظ الإعدادات بالسيرفر ✅');
+}
+async function toggleBot(){
+  if(!running){ await fetch('/api/start',{method:'POST'}); } else { await fetch('/api/stop',{method:'POST'}); }
+}
+async function refresh(){
+  try{
+    let r=await fetch('/api/status'); let s=await r.json();
+    document.getElementById('srvStatus').innerText='● متصل بالسيرفر - '+(s.running?'البوت شغال':'البوت واقف');
+    document.getElementById('sourceShow').innerText='المصدر الحالي: '+(s.source||'auto');
+    if(document.getElementById('source').value!==s.source) document.getElementById('source').value=s.source||'auto';
+    running=s.running;
+    let b=document.getElementById('toggle'); b.innerText=s.running?'⏸ إيقاف البوت':'▶ تشغيل البوت'; b.className=s.running?'stop':'start';
+    document.getElementById('price').innerText=s.price.toFixed(2);
+    document.getElementById('priceTime').innerText='تحديث: '+new Date().toLocaleTimeString('ar-LB');
+    document.getElementById('balance').innerText=s.balance.toFixed(2);
+    document.getElementById('pnl').innerText=s.pnl.toFixed(2);
+    document.getElementById('total').innerText=s.total;
+    document.getElementById('wins').innerText=s.wins;
+    document.getElementById('losses').innerText=s.losses;
+    document.getElementById('totalSpread').innerText=s.totalSpread.toFixed(2);
+    let closed=s.wins+s.losses; let wr=closed>0?(s.wins/closed*100).toFixed(1):0;
+    document.getElementById('winRate').innerText=wr+'%';
+    document.getElementById('winRateText').innerText=closed>0?`من أصل ${closed} صفقة`:'بانتظار أول صفقة';
+    if(s.openTrade){
+      let t=s.openTrade; let pNet=((t.type=='BUY'?(s.price-t.entry):(t.entry-s.price))*t.lot*100 - t.spread);
+      document.getElementById('openInfo').innerText=`صفقة مفتوحة: ${t.type} @ ${t.entry.toFixed(2)} | ${pNet.toFixed(2)}$ ${t.secured?'🔒 قفل '+t.lock.toFixed(2)+'$':''}`;
+    } else if(s.orders.length) document.getElementById('openInfo').innerText=`بانتظار: شراء @ ${s.orders[0].price.toFixed(2)} / بيع @ ${s.orders[1].price.toFixed(2)}`;
+    else document.getElementById('openInfo').innerText='';
+    if(s.closed.length){
+      document.getElementById('log').innerHTML=s.closed.map(t=>`<div class="order"><span>${t.type} | ${t.entry.toFixed(2)} → ${t.exit.toFixed(2)} | سبريد ${t.spread.toFixed(2)}$</span><b style="color:${t.net>0?'#22c55e':'#ef4444'}">${t.net>0?'+':''}${t.net.toFixed(2)}$ | ${t.reason}</b></div>`).join('');
+    }
+    drawChart(s);
+  }catch(e){ document.getElementById('srvStatus').innerText='⚠️ مش متصل'; }
+}
+function drawChart(s){
+  const c=document.getElementById('chart'); const ctx=c.getContext('2d'); const W=c.width,H=c.height;
+  ctx.clearRect(0,0,W,H); let h=s.priceHistory; if(h.length<2) return;
+  let all=[...h]; if(s.openTrade) all.push(s.openTrade.entry); s.orders.forEach(o=>all.push(o.price));
+  let min=Math.min(...all), max=Math.max(...all); if(max-min<2){max+=1;min-=1;}
+  const y=p=>H-20-((p-min)/(max-min))*(H-40); const x=i=>(i/(Math.max(h.length-1,1)))*W;
+  ctx.strokeStyle='#222'; for(let i=0;i<4;i++){ctx.beginPath();ctx.moveTo(0,H/4*i);ctx.lineTo(W,H/4*i);ctx.stroke();}
+  ctx.setLineDash([6,6]); for(let o of s.orders){ctx.strokeStyle=o.type=='BUY'?'#22c55e55':'#ef444455';ctx.beginPath();ctx.moveTo(0,y(o.price));ctx.lineTo(W,y(o.price));ctx.stroke();} ctx.setLineDash([]);
+  ctx.strokeStyle='#ffd700'; ctx.lineWidth=2.5; ctx.beginPath(); h.forEach((p,i)=>{let px=x(i); let py=y(p); if(i==0)ctx.moveTo(px,py); else ctx.lineTo(px,py);}); ctx.stroke();
+}
+setInterval(refresh,200); refresh();
+</script></body></html>
